@@ -1,0 +1,10 @@
+*.o
+*.dSYM/
+testfile
+test_a
+dummy.*
+core
+*.bak
+*~
+__pycache__/
+.DS_Store

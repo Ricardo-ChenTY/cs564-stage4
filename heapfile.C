@@ -4,34 +4,67 @@
 // routine to create a heapfile
 const Status createHeapFile(const string fileName)
 {
-    File* 		file;
-    Status 		status;
-    FileHdrPage*	hdrPage;
-    int			hdrPageNo;
-    int			newPageNo;
-    Page*		newPage;
+    if (fileName.empty()) return BADFILE;
+    if (fileName.length() >= MAXNAMESIZE) return NAMETOOLONG;
 
-    // try to open the file. This should return an error
+    // createFile also checks for existing files without opening another handle.
+    Status status = db.createFile(fileName);
+    if (status != OK) return status;
+
+    File* file = NULL;
     status = db.openFile(fileName, file);
     if (status != OK)
     {
-		// file doesn't exist. First create it and allocate
-		// an empty header page and data page.
-		
-		
-		
-		
-		
-		
-		
-		
-		
-		
-		
-		
-		
+        // Only remove the new file created by this call.
+        db.destroyFile(fileName);
+        return status;
     }
-    return (FILEEXISTS);
+
+    Page* hdrPagePtr = NULL;
+    Page* newPage = NULL;
+    int hdrPageNo = 0;
+    int newPageNo = 0;
+    bool hdrPinned = false;
+    bool dataPinned = false;
+
+    do
+    {
+        status = bufMgr->allocPage(file, hdrPageNo, hdrPagePtr);
+        if (status != OK) break;
+        hdrPinned = true;
+
+        memset(hdrPagePtr, 0, sizeof(Page));
+        FileHdrPage* hdrPage = reinterpret_cast<FileHdrPage*>(hdrPagePtr);
+        strcpy(hdrPage->fileName, fileName.c_str());
+
+        status = bufMgr->allocPage(file, newPageNo, newPage);
+        if (status != OK) break;
+        dataPinned = true;
+        newPage->init(newPageNo);
+
+        hdrPage->firstPage = newPageNo;
+        hdrPage->lastPage = newPageNo;
+        hdrPage->pageCnt = 2; // Heap header and first data page; excludes DB header.
+        hdrPage->recCnt = 0;
+    }
+    while (false);
+
+    // Release every acquired pin, preserving the first error if cleanup fails.
+    if (dataPinned)
+    {
+        Status cleanupStatus = bufMgr->unPinPage(file, newPageNo, true);
+        if (status == OK) status = cleanupStatus;
+    }
+    if (hdrPinned)
+    {
+        Status cleanupStatus = bufMgr->unPinPage(file, hdrPageNo, true);
+        if (status == OK) status = cleanupStatus;
+    }
+    Status closeStatus = db.closeFile(file);
+    if (status == OK) status = closeStatus;
+    if (status != OK && closeStatus == OK)
+        db.destroyFile(fileName);
+    return status;
 }
 
 // routine to destroy a heapfile
@@ -42,40 +75,61 @@ const Status destroyHeapFile(const string fileName)
 
 // constructor opens the underlying file
 HeapFile::HeapFile(const string & fileName, Status& returnStatus)
+    : filePtr(NULL), headerPage(NULL), headerPageNo(0), hdrDirtyFlag(false),
+      curPage(NULL), curPageNo(0), curDirtyFlag(false), curRec(NULLRID)
 {
-    Status 	status;
-    Page*	pagePtr;
-
-    cout << "opening file " << fileName << endl;
-
-    // open the file and read in the header page and the first data page
-    if ((status = db.openFile(fileName, filePtr)) == OK)
+    returnStatus = db.openFile(fileName, filePtr);
+    if (returnStatus != OK)
     {
-		
-		
-		
-		
-		
-		
-		
-		
-		
-		
-		
+        // DB::openFile may leave a dangling output pointer on failure.
+        filePtr = NULL;
+        return;
     }
-    else
+
+    Page* pagePtr = NULL;
+    do
     {
-    	cerr << "open of heap file failed\n";
-		returnStatus = status;
-		return;
+        returnStatus = filePtr->getFirstPage(headerPageNo);
+        if (returnStatus != OK) break;
+        if (headerPageNo < 1)
+        {
+            returnStatus = BADPAGENO;
+            break;
+        }
+
+        returnStatus = bufMgr->readPage(filePtr, headerPageNo, pagePtr);
+        if (returnStatus != OK) break;
+        headerPage = reinterpret_cast<FileHdrPage*>(pagePtr);
+        if (headerPage->firstPage < 1 || headerPage->firstPage == headerPageNo)
+        {
+            returnStatus = BADPAGENO;
+            break;
+        }
+
+        returnStatus = bufMgr->readPage(filePtr, headerPage->firstPage, pagePtr);
+        if (returnStatus != OK) break;
+        curPage = pagePtr;
+        curPageNo = headerPage->firstPage;
+        return;
     }
+    while (false);
+
+    // A failed construction must not retain a file handle or a pinned header.
+    if (headerPage != NULL)
+        bufMgr->unPinPage(filePtr, headerPageNo, false);
+    db.closeFile(filePtr);
+    filePtr = NULL;
+    headerPage = NULL;
+    headerPageNo = 0;
 }
 
 // the destructor closes the file
 HeapFile::~HeapFile()
 {
     Status status;
-    cout << "invoking heapfile destructor on file " << headerPage->fileName << endl;
+
+    // Construction can fail before either page or the file has been opened.
+    if (filePtr == NULL) return;
 
     // see if there is a pinned data page. If so, unpin it 
     if (curPage != NULL)
@@ -88,8 +142,11 @@ HeapFile::~HeapFile()
     }
 	
 	 // unpin the header page
-    status = bufMgr->unPinPage(filePtr, headerPageNo, hdrDirtyFlag);
-    if (status != OK) cerr << "error in unpin of header page\n";
+    if (headerPage != NULL)
+    {
+        status = bufMgr->unPinPage(filePtr, headerPageNo, hdrDirtyFlag);
+        if (status != OK) cerr << "error in unpin of header page\n";
+    }
 	
 	// status = bufMgr->flushFile(filePtr);  // make sure all pages of the file are flushed to disk
 	// if (status != OK) cerr << "error in flushFile call\n";
@@ -117,16 +174,35 @@ const int HeapFile::getRecCnt() const
 
 const Status HeapFile::getRecord(const RID & rid, Record & rec)
 {
-    Status status;
+    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
+    if (rid.pageNo < 1 || rid.pageNo == headerPageNo) return BADPAGENO;
+    if (rid.slotNo < 0) return INVALIDSLOTNO;
 
-    // cout<< "getRecord. record (" << rid.pageNo << "." << rid.slotNo << ")" << endl;
-   
-   
-   
-   
-   
-   
-   
+    Status status;
+    if (curPage == NULL || curPageNo != rid.pageNo)
+    {
+        if (curPage != NULL)
+        {
+            status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
+            if (status != OK) return status;
+        }
+
+        // Clear the old state before an attempted read, which may fail.
+        curPage = NULL;
+        curPageNo = 0;
+        curDirtyFlag = false;
+        curRec = NULLRID;
+
+        Page* pagePtr = NULL;
+        status = bufMgr->readPage(filePtr, rid.pageNo, pagePtr);
+        if (status != OK) return status;
+        curPage = pagePtr;
+        curPageNo = rid.pageNo;
+    }
+
+    status = curPage->getRecord(rid, rec);
+    if (status == OK) curRec = rid;
+    return status;
 }
 
 HeapFileScan::HeapFileScan(const string & name,
