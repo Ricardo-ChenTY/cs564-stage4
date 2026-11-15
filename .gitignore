@@ -2,6 +2,9 @@
 *.dSYM/
 testfile
 test_a
+test_b
+test_a_regression
+results/
 dummy.*
 core
 *.bak
