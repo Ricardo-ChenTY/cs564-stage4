@@ -4,8 +4,9 @@
 // routine to create a heapfile
 const Status createHeapFile(const string fileName)
 {
-    if (fileName.empty()) return BADFILE;
+    if (fileName.empty() || fileName.find('\0') != string::npos) return BADFILE;
     if (fileName.length() >= MAXNAMESIZE) return NAMETOOLONG;
+    if (bufMgr == NULL) return BADBUFFER;
 
     // createFile also checks for existing files without opening another handle.
     Status status = db.createFile(fileName);
@@ -60,6 +61,20 @@ const Status createHeapFile(const string fileName)
         Status cleanupStatus = bufMgr->unPinPage(file, hdrPageNo, true);
         if (status == OK) status = cleanupStatus;
     }
+    // The supplied DB/File close methods discard flush errors. Check the
+    // writes explicitly before reporting that a new heap was created.
+    if (status == OK) status = bufMgr->flushFile(file);
+    if (status != OK)
+    {
+        // This call owns a new, otherwise unexposed file. Discard its cached
+        // pages before closing it, even when writes keep failing. The supplied
+        // disposePage clears the buffer mapping before attempting disk disposal;
+        // the disk layer rejects disposal of the first user page, but the whole
+        // failed file is removed below. Preserve the original operation error.
+        if (newPageNo > 0) (void)bufMgr->disposePage(file, newPageNo);
+        if (hdrPageNo > 0 && hdrPageNo != newPageNo)
+            (void)bufMgr->disposePage(file, hdrPageNo);
+    }
     Status closeStatus = db.closeFile(file);
     if (status == OK) status = closeStatus;
     if (status != OK && closeStatus == OK)
@@ -78,6 +93,21 @@ HeapFile::HeapFile(const string & fileName, Status& returnStatus)
     : filePtr(NULL), headerPage(NULL), headerPageNo(0), hdrDirtyFlag(false),
       curPage(NULL), curPageNo(0), curDirtyFlag(false), curRec(NULLRID)
 {
+    if (fileName.empty() || fileName.find('\0') != string::npos)
+    {
+        returnStatus = BADFILE;
+        return;
+    }
+    if (fileName.length() >= MAXNAMESIZE)
+    {
+        returnStatus = NAMETOOLONG;
+        return;
+    }
+    if (bufMgr == NULL)
+    {
+        returnStatus = BADBUFFER;
+        return;
+    }
     returnStatus = db.openFile(fileName, filePtr);
     if (returnStatus != OK)
     {
@@ -100,9 +130,15 @@ HeapFile::HeapFile(const string & fileName, Status& returnStatus)
         returnStatus = bufMgr->readPage(filePtr, headerPageNo, pagePtr);
         if (returnStatus != OK) break;
         headerPage = reinterpret_cast<FileHdrPage*>(pagePtr);
-        if (headerPage->firstPage < 1 || headerPage->firstPage == headerPageNo)
+        if (headerPage->firstPage < 1 || headerPage->firstPage == headerPageNo ||
+            headerPage->lastPage < 1 || headerPage->lastPage == headerPageNo)
         {
             returnStatus = BADPAGENO;
+            break;
+        }
+        if (headerPage->pageCnt < 2 || headerPage->recCnt < 0)
+        {
+            returnStatus = BADFILE;
             break;
         }
 
@@ -294,22 +330,65 @@ const Status HeapFileScan::resetScan()
 
 const Status HeapFileScan::scanNext(RID& outRid)
 {
-    Status 	status = OK;
-    RID		nextRid;
-    RID		tmpRid;
-    int 	nextPageNo;
-    Record      rec;
+    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
 
-    
-	
-	
-	
-	
-	
-	
-	
-	
-	
+    for (;;)
+    {
+        if (curPage == NULL)
+        {
+            // endScan() sets curPageNo to zero. Restart at the first page,
+            // discarding its stale RID. A positive page number instead records
+            // a pending read, so a failed page transition can be retried.
+            if (curPageNo <= 0)
+            {
+                curPageNo = headerPage->firstPage;
+                curRec = NULLRID;
+            }
+            if (curPageNo < 1 || curPageNo == headerPageNo) return BADPAGENO;
+
+            Page* page = NULL;
+            Status status = bufMgr->readPage(filePtr, curPageNo, page);
+            if (status != OK) return status;
+            curPage = page;
+            curDirtyFlag = false;
+        }
+
+        RID nextRid;
+        Status status = (curRec.pageNo == NULLRID.pageNo)
+            ? curPage->firstRecord(nextRid)
+            : curPage->nextRecord(curRec, nextRid);
+        if (status == OK)
+        {
+            Record rec;
+            status = curPage->getRecord(nextRid, rec);
+            if (status != OK) return status;
+            // Advance past rejected records as well as returned records.
+            curRec = nextRid;
+            if (matchRec(rec))
+            {
+                outRid = curRec;
+                return OK;
+            }
+            continue;
+        }
+        if (status != NORECORDS && status != ENDOFPAGE) return status;
+
+        int nextPageNo;
+        status = curPage->getNextPage(nextPageNo);
+        if (status != OK) return status;
+        // Keep the final page pinned so repeated calls remain at EOF and a
+        // marked EOF position can be restored by the provided resetScan().
+        if (nextPageNo == -1) return FILEEOF;
+        if (nextPageNo < 1 || nextPageNo == curPageNo ||
+            nextPageNo == headerPageNo) return BADPAGENO;
+
+        status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
+        if (status != OK) return status;
+        curPage = NULL;
+        curPageNo = nextPageNo;
+        curRec = NULLRID;
+        curDirtyFlag = false;
+    }
 }
 
 
