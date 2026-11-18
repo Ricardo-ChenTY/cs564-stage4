@@ -1,0 +1,48 @@
+{
+  "passed": true,
+  "scope": "A/B only; no insertion implementation or insertion calls",
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "sanitizers": true,
+  "sanitizer_exceptions": [
+    "db.C only: -fwrapv",
+    "page.C only: -fno-sanitize=array-bounds",
+    "LeakSanitizer disabled"
+  ],
+  "source_sha256": {
+    "db.C": "b14ca65ada64d9f6a08a9f09b7c8802597688966a65e5f0a41417d82efce51c7",
+    "buf.C": "b6dcee7a1df9be109d482ca6255e1d117f9c19aba3931786928ca5f3ddfe2877",
+    "bufHash.C": "3f1fe38622db0066e8baef078db7b27d949bd7249ac82e874339123c8405dcdc",
+    "page.C": "d8e87d3cc75dde180cdf00909e8ff1e934dc91bf0eefba6cc1230280500b5aa9",
+    "error.C": "2a9582e37c0b1d7297a2f73d80e7f58145d5acf72bba7706c6c66d9f997a5365",
+    "heapfile.C": "16a0f52da1118d2d9515f716186fec3fb9c9647245be10c80eebdaabee5170db",
+    "db.h": "dddfd37a88ed2c0b5c3b549be60079a0fa4c9441a13eaf44018726169e60870e",
+    "buf.h": "1432e8d5a2e77f5a743f5f3da957c3ddff0ead0f5e359cd32c6e4daa93ac646c",
+    "page.h": "7e627e6d63cd1f4d25923cd531d21002ca4e55ba240b47612f3e564e0cfac7be",
+    "error.h": "4f142a5173237fc05f005ebebefa374fc982fff19a804af7949534d7fd3e8e10",
+    "heapfile.h": "9221eae973725154cdb23cda49cf17279e819a46c7df6d05e97bd1699a36ede7"
+  },
+  "test_sha256": {
+    "tests/test_a.C": "17dcc77b8030cad9b1a846d56ac1fd39e0dfd89d756ac2d151774ad47f104705",
+    "tests/test_b.C": "bb477dbb228f750d2a94ca360696e788a4d6411cdcde6babad7dca60f045e51c",
+    "tests/test_a_regression.C": "0db0aad9afc6e4e83a427fec1813fbdf6d2fd808bec1743325f44523be1c7685",
+    "tests/run_ab.py": "ae4357932611e57abd28cefc20568919016c0738aa1ffb29aeb2d846bbbf4b47"
+  },
+  "tests": {
+    "a": {
+      "passed": true,
+      "groups": 7,
+      "exit_code": 0
+    },
+    "b": {
+      "passed": true,
+      "groups": 12,
+      "exit_code": 0
+    },
+    "regressions": {
+      "passed": true,
+      "groups": 9,
+      "exit_code": 0
+    }
+  }
+}

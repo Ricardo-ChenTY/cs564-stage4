@@ -497,33 +497,87 @@ InsertFileScan::~InsertFileScan()
     }
 }
 
-// Insert a record into the file
+// Insert into the current tail, allocating a linked data page when necessary.
+// Return the new RID only on success. Invalid records and allocation failures
+// leave the logical chain and record count unchanged.
 const Status InsertFileScan::insertRecord(const Record & rec, RID& outRid)
 {
-    Page*	newPage;
-    int		newPageNo;
-    Status	status, unpinstatus;
-    RID		rid;
-
-    // check for very large records
-    if ((unsigned int) rec.length > PAGESIZE-DPFIXED)
-    {
-        // will never fit on a page, so don't even bother looking
+    if (rec.length <= 0 || (unsigned int)rec.length > PAGESIZE - DPFIXED - sizeof(slot_t))
         return INVALIDRECLEN;
+    if (rec.data == NULL) return BADRECPTR;
+    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
+
+    // Another insertion object may have extended the shared file since this
+    // object last inserted. Always obtain the current header's tail.
+    Status status;
+    if (curPage == NULL || curPageNo != headerPage->lastPage)
+    {
+        if (curPage != NULL)
+        {
+            status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
+            if (status != OK) return status;
+        }
+        curPage = NULL;
+        curPageNo = 0;
+        curDirtyFlag = false;
+        curRec = NULLRID;
+        Page* tail = NULL;
+        status = bufMgr->readPage(filePtr, headerPage->lastPage, tail);
+        if (status != OK) return status;
+        curPage = tail;
+        curPageNo = headerPage->lastPage;
     }
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
+    RID rid;
+    status = curPage->insertRecord(rec, rid);
+    if (status == NOSPACE)
+    {
+        Page* newPage = NULL;
+        int newPageNo = -1;
+        status = bufMgr->allocPage(filePtr, newPageNo, newPage);
+        if (status != OK)
+        {
+            // The supplied allocator creates a disk page before obtaining a
+            // frame. Reclaim that unlinked page if frame allocation failed.
+            if (newPageNo > 0) (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+        newPage->init(newPageNo);
+        status = newPage->insertRecord(rec, rid);
+        if (status != OK)
+        {
+            // disposePage in the supplied buffer manager also clears its frame.
+            (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+
+        // setNextPage on a valid Page cannot fail in the supplied Page layer.
+        status = curPage->setNextPage(newPageNo);
+        if (status != OK)
+        {
+            (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+        status = bufMgr->unPinPage(filePtr, curPageNo, true);
+        if (status != OK)
+        {
+            (void)curPage->setNextPage(-1);
+            curDirtyFlag = true;
+            (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+        curPage = newPage;
+        curPageNo = newPageNo;
+        headerPage->lastPage = newPageNo;
+        ++headerPage->pageCnt;
+    }
+    else if (status != OK)
+        return status;
+
+    curDirtyFlag = true;
+    hdrDirtyFlag = true;
+    ++headerPage->recCnt;
+    curRec = rid;
+    outRid = rid;
+    return OK;
 }
-
-

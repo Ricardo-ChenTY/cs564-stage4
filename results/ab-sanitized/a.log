@@ -1,0 +1,8 @@
+PASS creation, metadata, and duplicate-handle cleanup
+PASS filename boundaries and creation errors
+PASS allocation failure cleanup and retry
+PASS failed construction, safe destruction, and retry
+PASS cross-page reads, same-page reuse, null page, persistence, and pin lifetime
+PASS dirty flag propagation and persisted record bytes
+PASS invalid RIDs, read-error propagation, and recovery
+All 7 A test groups passed.

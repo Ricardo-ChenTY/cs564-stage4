@@ -1,0 +1,13 @@
+PASS empty files, empty page chains, stable EOF
+PASS 5000 variable records, two-frame pool, 1/1000-byte boundaries
+PASS 90 filtered scans, all types/operators, unaligned fields, short records
+PASS deleted slots and empty first/middle/last pages
+PASS before-first, same-page, cross-page, and EOF marks
+PASS endScan/startScan reuse from partial scan and EOF
+PASS deleting every scanned record across page boundaries
+PASS dirty-page eviction, final-page writeback, and reopening
+PASS two interleaved scans with independent cursors and shared pages
+PASS buffer exhaustion and retry without duplicate/skipped records
+PASS real page-read failure and retry at the pending next page
+PASS failed opens and invalid immediate page links
+All 12 B test groups passed. Assertions: 49402
