@@ -163,9 +163,7 @@ HeapFile::HeapFile(const string & fileName, Status& returnStatus)
 HeapFile::~HeapFile()
 {
     Status status;
-
-    // Construction can fail before either page or the file has been opened.
-    if (filePtr == NULL) return;
+    cout << "invoking heapfile destructor on file " << headerPage->fileName << endl;
 
     // see if there is a pinned data page. If so, unpin it 
     if (curPage != NULL)
@@ -178,11 +176,8 @@ HeapFile::~HeapFile()
     }
 	
 	 // unpin the header page
-    if (headerPage != NULL)
-    {
-        status = bufMgr->unPinPage(filePtr, headerPageNo, hdrDirtyFlag);
-        if (status != OK) cerr << "error in unpin of header page\n";
-    }
+    status = bufMgr->unPinPage(filePtr, headerPageNo, hdrDirtyFlag);
+    if (status != OK) cerr << "error in unpin of header page\n";
 	
 	// status = bufMgr->flushFile(filePtr);  // make sure all pages of the file are flushed to disk
 	// if (status != OK) cerr << "error in flushFile call\n";

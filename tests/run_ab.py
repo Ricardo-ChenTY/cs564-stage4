@@ -33,7 +33,7 @@ def main():
     headers = ["db.h", "buf.h", "page.h", "error.h", "heapfile.h"]
     tests = ["tests/test_a.C", "tests/test_b.C", "tests/test_a_regression.C", "tests/run_ab.py"]
     manifest = {
-        "passed": False, "scope": "A/B only; no insertion implementation or insertion calls",
+        "passed": False, "scope": "A/B diagnostics; no insertion calls; supplied starter behavior is preserved",
         "platform": platform.platform(),
         "compiler": subprocess.check_output(compiler + ["--version"], text=True).splitlines()[0],
         "sanitizers": args.sanitize,
@@ -44,6 +44,7 @@ def main():
     }
     summary = output / "summary.json"
     summary.write_text(json.dumps(manifest, indent=2) + "\n")
+    failed = []
     with tempfile.TemporaryDirectory(prefix="stage4-ab-") as temporary:
         work = Path(temporary)
         objects = {}
@@ -102,13 +103,19 @@ def main():
                 (output / (label + ".log")).write_text(text)
                 passed = execution.returncode == 0 and marker in execution.stdout and not any(
                     word in text for word in ["runtime error:", "ERROR: AddressSanitizer", "FAIL:"])
-                manifest["tests"][label] = {"passed": passed, "groups": groups, "exit_code": execution.returncode}
+                manifest["tests"][label] = {"passed": passed, "groups": groups, "completed_groups": sum(line.startswith("PASS ") for line in execution.stdout.splitlines()), "exit_code": execution.returncode}
                 summary.write_text(json.dumps(manifest, indent=2) + "\n")
                 print(execution.stdout, end="", flush=True)
-                if not passed: raise RuntimeError(label + " failed; inspect " + str(output / (label + ".log")))
-    manifest["passed"] = True
+                if not passed:
+                    failed.append(label)
+                    print("FAIL: " + label + "; inspect " + str(output / (label + ".log")), flush=True)
+    manifest["passed"] = not failed
     summary.write_text(json.dumps(manifest, indent=2) + "\n")
-    print("PASS all selected A/B checks; no Part C implementation was used.")
+    if failed:
+        print("Failed diagnostic suites: " + ", ".join(failed))
+        print("Supplied starter functions are intentionally unchanged; see README.md for known limitations.")
+        raise SystemExit(1)
+    print("PASS all selected A/B checks; no insertion calls were used.")
 
 
 if __name__ == "__main__":

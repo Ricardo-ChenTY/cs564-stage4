@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Part B independently of the unfinished insertion implementation."""
+"""Validate Part B without calling the insertion implementation."""
 import argparse
 import hashlib
 import json
