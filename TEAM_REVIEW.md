@@ -1,116 +1,85 @@
-# A/B verification and Part A fixes
+# Stage 4 integration verification
 
-Review date: November 15, 2026 (America/Chicago).
+Review date: November 18, 2026 (America/Chicago).
 Repository: <https://github.com/Ricardo-ChenTY/cs564-stage4>.
-Base: `ff687d5b23bdd6328d1532c3794f68d58d5c1011`.
+Integration base: `19a23cc98f3c7d54368b5ec287e702b7c1721aad`.
 
-## Result and production scope
+## Completed scope
 
-Part B traversal passes its independent tests. Part A's identified creation
-write-error defect is fixed, and creation/opening validation is strengthened.
-The only changed production functions are `createHeapFile`, the HeapFile
-constructor, and `HeapFileScan::scanNext`.
+The previously merged A/B implementation is retained. This update completes
+`InsertFileScan::insertRecord`, fixes the remaining heap-file helper defects,
+and adds full integration validation. It includes all A/B/C implementation
+areas. Only `heapfile.C` changes among the course implementation files; supplied
+headers, storage layers, Makefile, and official test driver remain unchanged.
 
-The contribution includes no Part C implementation, tests, or reference insertion
-substitution. The entire InsertFileScan block remains byte-for-byte identical
-to the base commit. The supplied headers, DB/buffer/Page sources, Makefile,
-official driver, and A's original tests also remain unchanged.
+## Part A fixes retained
 
-## Part A corrections
+Creation explicitly flushes the new heap before returning success because the
+supplied DB/File close methods discard flush errors. It preserves the first
+error, releases acquired pins, invalidates cached pages belonging to a failed
+new file, and removes that file. Existing files and their pins are unaffected.
+Cleanup depends on the supplied BufMgr::disposePage invalidation order.
 
-### Preserve creation write errors
+Creation/opening reject empty, embedded-NUL, and overlong filenames, plus a
+missing buffer manager. Opening validates basic first/last page references and
+page/record counts. Failed construction releases acquired resources. The new
+integration also validates destruction names to prevent truncated aliases and
+makes getRecCnt safe after failed construction.
 
-The original creation path marked the new pages dirty and relied on
-`DB::closeFile`. The supplied File::close discards the result of flushFile, and
-DB::closeFile discards the result of File::close. A failed write could therefore
-leave an invalid on-disk heap while createHeapFile returned OK.
+The nine A regression groups inject faults only into a temporary db.C copy.
+They cover transient/persistent header and data write failures, failed rollback
+writes, name validation, missing buffer managers, invalid headers, zero/one-frame
+pools, and preservation of unrelated open files. Ordinary A/B and full
+integration tests link the actual unchanged DB implementation.
 
-Creation now calls `bufMgr->flushFile(file)` explicitly after releasing its
-pins. The first operation error is preserved through subsequent cleanup.
-The regression fails on the original team commit because creation returns OK;
-it passes with the fix and returns UNIXERR.
+## Insertion and shared helper fixes
 
-### Discard failed creation pages before closing
+- Insertion validates length/pointer and counter capacity, uses the current
+  shared tail, initializes/link new pages only after their record is inserted,
+  and updates counts, RIDs, and dirty flags on success.
+- Input bytes are copied before changing the pinned page, allowing records
+  obtained from an evictable page of the same heap to be inserted safely.
+- Buffer exhaustion after a successful disk allocation reclaims the unlinked
+  page. Allocation errors preserve the original status and the caller's RID.
+- The base destructor releases insertion pins once; the derived destructor
+  does not unconditionally dirty or unpin the page again.
+- startScan validates before changing state, restarts valid scans, and rejects
+  overflow in predicate ranges. Scan state and marks are initialized.
+- resetScan clears stale pointers after an unpin, and preserves the marked RID
+  when a page read fails so resetScan or scanNext can retry correctly.
+- getRecord and markDirty reject a missing current page. deleteRecord changes
+  counts and dirty flags only after successful deletion.
+- Numeric predicates use direct comparisons rather than subtraction. This
+  avoids signed overflow and handles infinities/NaN correctly. memcpy retains
+  support for unaligned fields and comparison values.
 
-A persistent flush error can leave dirty buffer descriptors pointing to a File
-that the supplied close method deletes. Failed creation now discards the new
-file's two allocated pages through BufMgr::disposePage before closing/removing
-the file. The supplied implementation clears the cached mapping before disk
-disposal. The disk layer rejects disposal of the first user page, but that does
-not prevent cache invalidation; the entire newly created file is then removed.
+## Validation
 
-This cleanup is restricted to a new file owned by the failing create call.
-Existing files and their pins are untouched. Tests cover header and data write
-failures, both transient and persistent; partial successful flushes; failures
-inside disk disposal; safe buffer-manager destruction; and same-name retry.
-A separate test keeps an unrelated heap pinned and verifies its bytes and pins.
+Both ordinary and ASan/UBSan runs passed the official driver's 15 milestones
+and all 44 test groups: 7 original A, 12 B, 9 A regressions, and 16 full
+integration groups. The full integration tests include independent persisted
+page-chain/record-count inspection, model-based mixed operations, and fresh
+process persistence checks. The official driver's success exit code is 1;
+the runner also requires every milestone and rejects error diagnostics.
 
-### Validate creation and opening inputs
+Use `python3 tests/run_all.py` and `python3 tests/run_all.py --sanitize`.
+The runners record compiler/platform information, source/test SHA-256 hashes,
+and detailed logs. Temporary test data and binaries are not committed.
 
-Both entry points reject embedded NUL filenames before the filesystem can
-interpret them as truncated aliases. Empty and overlong names are rejected,
-and a missing buffer manager returns BADBUFFER before any file is created or
-opened. The constructor additionally rejects impossible first/last-page
-references, page counts below two, and negative record counts, releasing its
-header pin and file reference on failure. This is basic header validation, not
-an exhaustive corruption checker.
+## Boundaries
 
-## Fresh validation
+Tests ran with Apple Clang 15 on macOS arm64. Production builds use C++98;
+the integration test uses C++11. Sanitizers have no exclusions on heapfile.C.
+The supplied db.C uses -fwrapv and page.C disables only array-bounds checks;
+LeakSanitizer is disabled. Warnings remain in the unchanged Page class and
+official driver (unused fields/arguments and deprecated sprintf calls).
+Linux/GNU g++ and hidden tests are unverified.
 
-Run `python3 tests/run_ab.py` and `python3 tests/run_ab.py --sanitize`.
+This is a single-user database without a transaction log or crash recovery.
+The tests do not establish recovery from every disk/hash-table failure,
+filesystem refusal to remove an abandoned file, arbitrary corrupt page chains,
+or concurrent threads. Lower-layer failures may have side effects that the
+heap layer cannot reverse through the supplied public API.
 
-| Suite | Ordinary | ASan + UBSan |
-| --- | --- | --- |
-| A's unchanged original tests | 7 groups passed | 7 groups passed |
-| B's scanning tests | 12 groups, 49,402 assertions passed | Same |
-| New A regressions | 9 groups, 148 assertions passed | Same |
-
-The new regression groups cover transient header failure, transient data failure,
-persistent header/data failures, failed rollback writes, filename alias/length
-checks, missing buffer manager, six invalid header shapes, zero/one-frame pools,
-and preservation of another open heap. The I/O faults exist only in a temporary
-db.C copy compiled by the runner; the repository's db.C is unmodified. Normal
-A/B tests link the real, uninstrumented DB implementation.
-
-The original A implementation was also tested with the new regression. It
-failed at the expected first write-error assertion. This confirms that the test
-detects the defect rather than merely exercising the revised code.
-
-The runner saves full logs and source hashes in results/ab-standard and
-results/ab-sanitized, or the directory specified with --results. Test data lives
-only in temporary directories. The unchanged A suite does not count assertions.
-
-## Remaining supplied-code limitations
-
-The following helpers are inherited unchanged and outside the three edited
-production functions:
-
-- matchRec subtracts signed integers, which can overflow, and floating-point
-  subtraction mishandles comparisons such as infinity equal to itself.
-- deleteRecord decrements recCnt even if Page::deleteRecord rejects the request.
-- The scan getRecord helper dereferences a null page after endScan; resetScan
-  can retain an old pointer if its page read fails.
-
-The first two behaviors were reproduced in the previous review. They are not
-introduced by the A/B changes and are not reported as repaired by this package.
-The helper failure paths require separate integration work. The new creation
-rollback also depends on the supplied BufMgr::disposePage invalidation order;
-reassess it if that lower-layer contract changes.
-
-Tests do not establish recovery from every possible I/O or hash-table failure,
-filesystem refusal to remove an abandoned file, crashes, or arbitrary corrupted
-page chains. The project has no transaction log or crash recovery.
-
-## Toolchain and delivery
-
-Validation used Apple Clang 15 on macOS arm64 with C++98. Sanitizer builds enable
-ASan and UBSan without exclusions on heapfile.C. Only db.C receives -fwrapv for
-its existing filename hash; only page.C disables array-bounds for its reverse
-slot indexing. LeakSanitizer is disabled. Linux/GNU g++ and hidden tests have not
-been run. Warnings in unchanged starter code, including the unfinished insertion
-body, remain; the edited functions add no warning.
-
-The contribution contains A/B changes and English documentation/tests only.
-No final whole-project or official-driver success is claimed for this A/B-only
-contribution. It targets the part-b-hua branch; no pull request or course
-submission is included.
+No separate report is included. The branch update and source package are not
+an automatic merge into main or a Canvas submission.

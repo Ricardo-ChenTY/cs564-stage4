@@ -108,7 +108,7 @@ def main():
                 if not passed: raise RuntimeError(label + " failed; inspect " + str(output / (label + ".log")))
     manifest["passed"] = True
     summary.write_text(json.dumps(manifest, indent=2) + "\n")
-    print("PASS all selected A/B checks; no Part C implementation was used.")
+    print("PASS all selected A/B checks; no insertion calls were used.")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Part B: HeapFileScan::scanNext
 
-Verified on November 15, 2026 (America/Chicago).
+Verified on November 18, 2026 (America/Chicago).
 
 The team assigns B `HeapFileScan::scanNext(RID&)` and independent scanning tests.
 This implementation uses the existing class members and delegates page traversal
@@ -26,7 +26,7 @@ and pin references. This is single-threaded operation, not transaction isolation
    sets the page number to zero, start at the first data page and reset the stale
    RID. Set the pointer only after a successful read.
 3. Find the next live slot using `firstRecord` or `nextRecord`, obtain its bytes
-   with `Page::getRecord`, and evaluate the supplied `matchRec` helper.
+   with `Page::getRecord`, and evaluate the `matchRec` helper.
 4. Advance the cursor for rejected candidates too. On a match, set `outRid`,
    return `OK`, and retain the page pin for record access, deletion, or update.
 5. On `NORECORDS` or `ENDOFPAGE`, follow the next-page link. Empty pages and
@@ -46,7 +46,7 @@ cycles and concurrent modifications are outside the tested contract.
 Run `python3 tests/run_ab.py --only b` and
 `python3 tests/run_ab.py --only b --sanitize`. The standalone runner
 `tests/run_b.py` provides the same B suite. Fixtures are constructed with
-Page/BufMgr and A's creation function; no Part C implementation is used.
+Page/BufMgr and A's creation function; no insertion calls are used.
 
 Both ordinary and sanitizer runs passed 12 groups and 49,402 assertions:
 
@@ -65,6 +65,6 @@ Both ordinary and sanitizer runs passed 12 groups and 49,402 assertions:
 | Read failure | Truncate a disposable fixture, observe UNIXERR, restore, and retry |
 | Invalid state | Failed construction and immediate invalid links |
 
-The unchanged predicate and deletion helpers have edge cases listed in the
-review. These are distinct from the traversal's correctness and remain relevant
-to the complete scan API. No claim of unrestricted helper correctness is made.
+Final integration also fixes numeric predicate edge cases, failed-deletion
+counts, null-page access, and failed reset reads. The complete suite validates
+these helpers together with insertion; see [TEAM_REVIEW.md](TEAM_REVIEW.md).
