@@ -1,48 +1,5 @@
 #include "heapfile.h"
 #include "error.h"
-#include <climits>
-#include <cstring>
-
-namespace {
-
-// Publish a new page pointer only after a successful read. Retain the target
-// page number on failure so the caller can retry without using an unpinned page.
-Status pinData(File* file, int target, Page*& page, int& pageNo,
-               bool& dirty, RID& cursor)
-{
-    if (target < 1) return BADPAGENO;
-    if (page != NULL && pageNo == target) return OK;
-    if (page != NULL) {
-        const Status status = bufMgr->unPinPage(file, pageNo, dirty);
-        if (status != OK) return status;
-    }
-    page = NULL;
-    pageNo = target;
-    cursor = NULLRID;
-    dirty = false;
-    Page* next = NULL;
-    const Status status = bufMgr->readPage(file, target, next);
-    if (status == OK) page = next;
-    return status;
-}
-
-template <class T>
-bool compare(const T& left, const T& right, Operator op)
-{
-    // Direct comparisons avoid integer overflow and preserve IEEE float
-    // comparisons, including equal infinities and unordered NaN values.
-    switch (op) {
-    case LT:  return left < right;
-    case LTE: return left <= right;
-    case EQ:  return left == right;
-    case GTE: return left >= right;
-    case GT:  return left > right;
-    case NE:  return left != right;
-    }
-    return false;
-}
-
-} // namespace
 
 // routine to create a heapfile
 const Status createHeapFile(const string fileName)
@@ -128,9 +85,7 @@ const Status createHeapFile(const string fileName)
 // routine to destroy a heapfile
 const Status destroyHeapFile(const string fileName)
 {
-    if (fileName.empty() || fileName.find('\0') != string::npos) return BADFILE;
-    if (fileName.length() >= MAXNAMESIZE) return NAMETOOLONG;
-    return db.destroyFile(fileName);
+	return (db.destroyFile (fileName));
 }
 
 // constructor opens the underlying file
@@ -208,9 +163,7 @@ HeapFile::HeapFile(const string & fileName, Status& returnStatus)
 HeapFile::~HeapFile()
 {
     Status status;
-
-    // Construction can fail before either page or the file has been opened.
-    if (filePtr == NULL) return;
+    cout << "invoking heapfile destructor on file " << headerPage->fileName << endl;
 
     // see if there is a pinned data page. If so, unpin it 
     if (curPage != NULL)
@@ -223,11 +176,8 @@ HeapFile::~HeapFile()
     }
 	
 	 // unpin the header page
-    if (headerPage != NULL)
-    {
-        status = bufMgr->unPinPage(filePtr, headerPageNo, hdrDirtyFlag);
-        if (status != OK) cerr << "error in unpin of header page\n";
-    }
+    status = bufMgr->unPinPage(filePtr, headerPageNo, hdrDirtyFlag);
+    if (status != OK) cerr << "error in unpin of header page\n";
 	
 	// status = bufMgr->flushFile(filePtr);  // make sure all pages of the file are flushed to disk
 	// if (status != OK) cerr << "error in flushFile call\n";
@@ -245,7 +195,7 @@ HeapFile::~HeapFile()
 
 const int HeapFile::getRecCnt() const
 {
-    return headerPage == NULL ? 0 : headerPage->recCnt;
+  return headerPage->recCnt;
 }
 
 // retrieve an arbitrary record from a file.
@@ -286,77 +236,92 @@ const Status HeapFile::getRecord(const RID & rid, Record & rec)
     return status;
 }
 
-HeapFileScan::HeapFileScan(const std::string& name, Status& status)
-    : HeapFile(name, status), offset(0), length(0), type(STRING), filter(NULL),
-      op(EQ), markedPageNo(-1), markedRec(NULLRID)
+HeapFileScan::HeapFileScan(const string & name,
+			   Status & status) : HeapFile(name, status)
 {
+    filter = NULL;
+}
+
+const Status HeapFileScan::startScan(const int offset_,
+				     const int length_,
+				     const Datatype type_, 
+				     const char* filter_,
+				     const Operator op_)
+{
+    if (!filter_) {                        // no filtering requested
+        filter = NULL;
+        return OK;
+    }
+    
+    if ((offset_ < 0 || length_ < 1) ||
+        (type_ != STRING && type_ != INTEGER && type_ != FLOAT) ||
+        (type_ == INTEGER && length_ != sizeof(int)
+         || type_ == FLOAT && length_ != sizeof(float)) ||
+        (op_ != LT && op_ != LTE && op_ != EQ && op_ != GTE && op_ != GT && op_ != NE))
+    {
+        return BADSCANPARM;
+    }
+
+    offset = offset_;
+    length = length_;
+    type = type_;
+    filter = filter_;
+    op = op_;
+
+    return OK;
+}
+
+
+const Status HeapFileScan::endScan()
+{
+    Status status;
+    // generally must unpin last page of the scan
+    if (curPage != NULL)
+    {
+        status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
+        curPage = NULL;
+        curPageNo = 0;
+		curDirtyFlag = false;
+        return status;
+    }
+    return OK;
 }
 
 HeapFileScan::~HeapFileScan()
 {
-    (void)endScan();
-}
-
-const Status HeapFileScan::startScan(const int newOffset, const int newLength,
-                                    const Datatype newType, const char* newFilter,
-                                    const Operator newOp)
-{
-    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
-    if (newFilter != NULL) {
-        if (newOffset < 0 || newLength <= 0 || newOffset > INT_MAX - newLength ||
-            (newType != STRING && newType != INTEGER && newType != FLOAT) ||
-            (newType == INTEGER && newLength != static_cast<int>(sizeof(int))) ||
-            (newType == FLOAT && newLength != static_cast<int>(sizeof(float))) ||
-            (newOp != LT && newOp != LTE && newOp != EQ &&
-             newOp != GTE && newOp != GT && newOp != NE))
-            return BADSCANPARM;
-    }
-    const Status status = endScan();
-    if (status != OK) return status;
-    offset = newOffset;
-    length = newLength;
-    type = newType;
-    filter = newFilter;
-    op = newOp;
-    curPageNo = headerPage->firstPage; // lazy first read
-    markedPageNo = -1;
-    markedRec = NULLRID;
-    return OK;
-}
-
-const Status HeapFileScan::endScan()
-{
-    if (curPage != NULL) {
-        const Status status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
-        if (status != OK) return status;
-    }
-    curPage = NULL;
-    curPageNo = 0;
-    curRec = NULLRID;
-    curDirtyFlag = false;
-    return OK;
+    endScan();
 }
 
 const Status HeapFileScan::markScan()
 {
-    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
-    markedPageNo = curPageNo < 1 ? headerPage->firstPage : curPageNo;
+    // make a snapshot of the state of the scan
+    markedPageNo = curPageNo;
     markedRec = curRec;
     return OK;
 }
 
 const Status HeapFileScan::resetScan()
 {
-    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
-    if (markedPageNo < 1) return BADSCANID;
-    const Status status = pinData(filePtr, markedPageNo, curPage, curPageNo,
-                                  curDirtyFlag, curRec);
-    // Preserve the marked RID on a pending read as well as a successful read.
-    // An unpin failure keeps the old page and its cursor untouched.
-    if (status == OK || (curPage == NULL && curPageNo == markedPageNo))
-        curRec = markedRec;
-    return status;
+    Status status;
+    if (markedPageNo != curPageNo) 
+    {
+		if (curPage != NULL)
+		{
+			status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
+			if (status != OK) return status;
+		}
+		// restore curPageNo and curRec values
+		curPageNo = markedPageNo;
+		curRec = markedRec;
+		// then read the page
+		status = bufMgr->readPage(filePtr, curPageNo, curPage);
+		if (status != OK) return status;
+		curDirtyFlag = false; // it will be clean
+    }
+    else curRec = markedRec;
+    return OK;
 }
+
 
 const Status HeapFileScan::scanNext(RID& outRid)
 {
@@ -407,7 +372,7 @@ const Status HeapFileScan::scanNext(RID& outRid)
         status = curPage->getNextPage(nextPageNo);
         if (status != OK) return status;
         // Keep the final page pinned so repeated calls remain at EOF and a
-        // marked EOF position can be restored by resetScan().
+        // marked EOF position can be restored by the provided resetScan().
         if (nextPageNo == -1) return FILEEOF;
         if (nextPageNo < 1 || nextPageNo == curPageNo ||
             nextPageNo == headerPageNo) return BADPAGENO;
@@ -425,131 +390,189 @@ const Status HeapFileScan::scanNext(RID& outRid)
 // returns pointer to the current record.  page is left pinned
 // and the scan logic is required to unpin the page 
 
-const Status HeapFileScan::getRecord(Record& rec)
+const Status HeapFileScan::getRecord(Record & rec)
 {
-    if (curPage == NULL || curRec.pageNo != curPageNo) return BADPAGENO;
-    if (curRec.slotNo < 0) return INVALIDSLOTNO;
     return curPage->getRecord(curRec, rec);
 }
 
+// delete record from file. 
 const Status HeapFileScan::deleteRecord()
 {
-    if (curPage == NULL || curRec.pageNo != curPageNo) return BADPAGENO;
-    if (curRec.slotNo < 0) return INVALIDSLOTNO;
-    if (headerPage == NULL || headerPage->recCnt <= 0) return BADRID;
-    const Status status = curPage->deleteRecord(curRec);
-    if (status != OK) return status;
-    --headerPage->recCnt;
-    hdrDirtyFlag = true;
+    Status status;
+
+    // delete the "current" record from the page
+    status = curPage->deleteRecord(curRec);
     curDirtyFlag = true;
-    // Keep the deleted slot as the cursor so nextRecord skips forward.
-    return OK;
+
+    // reduce count of number of records in the file
+    headerPage->recCnt--;
+    hdrDirtyFlag = true; 
+    return status;
 }
 
+
+// mark current page of scan dirty
 const Status HeapFileScan::markDirty()
 {
-    if (curPage == NULL) return BADPAGENO;
     curDirtyFlag = true;
     return OK;
 }
 
-const bool HeapFileScan::matchRec(const Record& rec) const
+const bool HeapFileScan::matchRec(const Record & rec) const
 {
-    if (filter == NULL) return true;
-    if (rec.data == NULL || offset > rec.length || length > rec.length - offset)
-        return false;
-    const char* attr = static_cast<const char*>(rec.data) + offset;
-    if (type == STRING)
-        return compare(std::strncmp(attr, filter, length), 0, op);
-    if (type == INTEGER) {
-        int left, right;
-        std::memcpy(&left, attr, sizeof(left));
-        std::memcpy(&right, filter, sizeof(right));
-        return compare(left, right, op);
+    // no filtering requested
+    if (!filter) return true;
+
+    // see if offset + length is beyond end of record
+    // maybe this should be an error???
+    if ((offset + length -1 ) >= rec.length)
+	return false;
+
+    float diff = 0;                       // < 0 if attr < fltr
+    switch(type) {
+
+    case INTEGER:
+        int iattr, ifltr;                 // word-alignment problem possible
+        memcpy(&iattr,
+               (char *)rec.data + offset,
+               length);
+        memcpy(&ifltr,
+               filter,
+               length);
+        diff = iattr - ifltr;
+        break;
+
+    case FLOAT:
+        float fattr, ffltr;               // word-alignment problem possible
+        memcpy(&fattr,
+               (char *)rec.data + offset,
+               length);
+        memcpy(&ffltr,
+               filter,
+               length);
+        diff = fattr - ffltr;
+        break;
+
+    case STRING:
+        diff = strncmp((char *)rec.data + offset,
+                       filter,
+                       length);
+        break;
     }
-    if (type == FLOAT) {
-        float left, right;
-        std::memcpy(&left, attr, sizeof(left));
-        std::memcpy(&right, filter, sizeof(right));
-        return compare(left, right, op);
+
+    switch(op) {
+    case LT:  if (diff < 0.0) return true; break;
+    case LTE: if (diff <= 0.0) return true; break;
+    case EQ:  if (diff == 0.0) return true; break;
+    case GTE: if (diff >= 0.0) return true; break;
+    case GT:  if (diff > 0.0) return true; break;
+    case NE:  if (diff != 0.0) return true; break;
     }
+
     return false;
 }
 
-InsertFileScan::InsertFileScan(const string& name, Status& status)
-    : HeapFile(name, status)
+InsertFileScan::InsertFileScan(const string & name,
+                               Status & status) : HeapFile(name, status)
 {
-    // The base constructor owns the header and first data-page pins.
+  //Do nothing. Heapfile constructor will bread the header page and the first
+  // data page of the file into the buffer pool
 }
 
 InsertFileScan::~InsertFileScan()
 {
-    // The base destructor releases the current data page and the header.
+    Status status;
+    // unpin last page of the scan
+    if (curPage != NULL)
+    {
+        status = bufMgr->unPinPage(filePtr, curPageNo, true);
+        curPage = NULL;
+        curPageNo = 0;
+        if (status != OK) cerr << "error in unpin of data page\n";
+    }
 }
 
-const Status InsertFileScan::insertRecord(const Record& rec, RID& outRid)
+// Insert into the current tail, allocating a linked data page when necessary.
+// Return the new RID only on success. Invalid records and allocation failures
+// leave the logical chain and record count unchanged.
+const Status InsertFileScan::insertRecord(const Record & rec, RID& outRid)
 {
-    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
-    const int maxLength = PAGESIZE - DPFIXED - sizeof(slot_t);
-    if (rec.length <= 0 || rec.length > maxLength) return INVALIDRECLEN;
+    if (rec.length <= 0 || (unsigned int)rec.length > PAGESIZE - DPFIXED - sizeof(slot_t))
+        return INVALIDRECLEN;
     if (rec.data == NULL) return BADRECPTR;
-    if (headerPage->recCnt == INT_MAX) return FILEHDRFULL;
+    if (filePtr == NULL || headerPage == NULL) return BADFILEPTR;
 
-    // rec may point into a page of this same file that is about to be unpinned.
-    char bytes[PAGESIZE];
-    std::memcpy(bytes, rec.data, rec.length);
-    Record input = {bytes, rec.length};
-
-    // Another insert handle may have extended the chain since our last call.
-    Status status = pinData(filePtr, headerPage->lastPage, curPage, curPageNo,
-                            curDirtyFlag, curRec);
-    if (status != OK) return status;
-    RID inserted;
-    status = curPage->insertRecord(input, inserted);
-    if (status == OK) {
-        ++headerPage->recCnt;
-        hdrDirtyFlag = curDirtyFlag = true;
-        curRec = inserted;
-        outRid = inserted;
-        return OK;
+    // Another insertion object may have extended the shared file since this
+    // object last inserted. Always obtain the current header's tail.
+    Status status;
+    if (curPage == NULL || curPageNo != headerPage->lastPage)
+    {
+        if (curPage != NULL)
+        {
+            status = bufMgr->unPinPage(filePtr, curPageNo, curDirtyFlag);
+            if (status != OK) return status;
+        }
+        curPage = NULL;
+        curPageNo = 0;
+        curDirtyFlag = false;
+        curRec = NULLRID;
+        Page* tail = NULL;
+        status = bufMgr->readPage(filePtr, headerPage->lastPage, tail);
+        if (status != OK) return status;
+        curPage = tail;
+        curPageNo = headerPage->lastPage;
     }
-    if (status != NOSPACE) return status;
-    if (headerPage->pageCnt == INT_MAX) return FILEHDRFULL;
 
-    int newPageNo = -1;
-    Page* newPage = NULL;
-    status = bufMgr->allocPage(filePtr, newPageNo, newPage);
-    if (status != OK) {
-        // The Stage 4 buffer manager allocates on disk before obtaining a frame
-        // and leaves the new page number set when the pool is exhausted.
-        // A disk allocation error may instead name an existing free-list page;
-        // only reclaim a page when allocation is known to have succeeded.
-        if (newPageNo > 0 && (status == BUFFEREXCEEDED || newPage != NULL))
+    RID rid;
+    status = curPage->insertRecord(rec, rid);
+    if (status == NOSPACE)
+    {
+        Page* newPage = NULL;
+        int newPageNo = -1;
+        status = bufMgr->allocPage(filePtr, newPageNo, newPage);
+        if (status != OK)
+        {
+            // The supplied allocator creates a disk page before obtaining a
+            // frame. Reclaim that unlinked page if frame allocation failed.
+            if (newPageNo > 0) (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+        newPage->init(newPageNo);
+        status = newPage->insertRecord(rec, rid);
+        if (status != OK)
+        {
+            // disposePage in the supplied buffer manager also clears its frame.
             (void)bufMgr->disposePage(filePtr, newPageNo);
-        return status;
-    }
-    newPage->init(newPageNo);
-    status = newPage->insertRecord(input, inserted);
-    // Do not expose a new page in the chain until the insert has succeeded.
-    if (status == OK) status = curPage->setNextPage(newPageNo);
-    if (status == OK) {
-        status = bufMgr->unPinPage(filePtr, curPageNo, true);
-        if (status != OK) (void)curPage->setNextPage(-1);
-    }
-    if (status != OK) {
-        (void)bufMgr->unPinPage(filePtr, newPageNo, true);
-        (void)bufMgr->disposePage(filePtr, newPageNo);
-        return status;
-    }
+            return status;
+        }
 
-    curPage = newPage;
-    curPageNo = newPageNo;
+        // setNextPage on a valid Page cannot fail in the supplied Page layer.
+        status = curPage->setNextPage(newPageNo);
+        if (status != OK)
+        {
+            (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+        status = bufMgr->unPinPage(filePtr, curPageNo, true);
+        if (status != OK)
+        {
+            (void)curPage->setNextPage(-1);
+            curDirtyFlag = true;
+            (void)bufMgr->disposePage(filePtr, newPageNo);
+            return status;
+        }
+        curPage = newPage;
+        curPageNo = newPageNo;
+        headerPage->lastPage = newPageNo;
+        ++headerPage->pageCnt;
+    }
+    else if (status != OK)
+        return status;
+
     curDirtyFlag = true;
-    curRec = inserted;
-    headerPage->lastPage = newPageNo;
-    ++headerPage->pageCnt;
-    ++headerPage->recCnt;
     hdrDirtyFlag = true;
-    outRid = inserted;
+    ++headerPage->recCnt;
+    curRec = rid;
+    outRid = rid;
     return OK;
 }

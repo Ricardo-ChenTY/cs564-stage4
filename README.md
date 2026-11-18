@@ -1,81 +1,70 @@
 # Stage 4: Heap File Management
 
-This repository implements the complete Stage 4 heap-file assignment from the
-course-provided `Stage4.zip`. The production implementation is `heapfile.C`.
-The supplied headers, DB/buffer/Page sources, Makefile, and official `testfile.C`
-remain unchanged. No separate report is required by the local assignment PDF,
-and no `REPORT.md` is included.
+This project implements the five unfinished functions in the course Stage 4
+starter. The scope follows the assignment PDF: heap-file creation, opening,
+record retrieval, scanning, and insertion, with parameter checks, status
+propagation, and cleanup of acquired resources.
 
-## Implementation
+| Area | Implemented functions |
+| --- | --- |
+| A | `createHeapFile`, `HeapFile::HeapFile`, `HeapFile::getRecord` |
+| B | `HeapFileScan::scanNext` |
+| C | `InsertFileScan::insertRecord` |
 
-- Create and destroy heap files; open headers/data pages; read records by RID.
-- Scan linked data pages, skip empty pages/deleted slots, apply string/integer/
-  float predicates, and preserve stable EOF and independent scan positions.
-- Insert fixed or variable records into the current tail, extend the linked list
-  when necessary, and maintain page/record counts and dirty flags.
-- Delete scanned records, persist in-place updates, restart scans, and mark/reset
-  positions. Failed operations preserve output RIDs and propagate status codes.
-- Validate filenames, record sizes/pointers, predicate parameters, and basic
-  header fields. Release acquired pins on failure and permit tested retries.
+The 15 already implemented functions in `heapfile.C` and all 12 supplied
+supporting files remain identical to the original starter. This includes the
+headers, DB/buffer/Page implementations, Makefile, and official test driver.
+The project does not add repairs for edge cases in the supplied code.
 
-The original team division was A: creation/opening/RID reads, B: scanning, and
-C: insertion/final integration. All three implementation areas are now present.
-See [PART_B.md](PART_B.md) for the scan algorithm and
-[TEAM_REVIEW.md](TEAM_REVIEW.md) for fixes and validation boundaries.
+## Layout
 
-## Build and run
+- Root: course source files, the original Makefile, and this README.
+- `tests/`: A/B/C tests, runners, and a starter integrity check.
+- `results/`: generated local logs and summaries, ignored by Git.
 
-The unchanged course Makefile builds the official driver:
+No separate report or intermediate handoff documents are included. All source
+comments and project documentation are in English.
+
+## Build and validate
+
+Requires a C++ compiler and Python 3.8 or later. The tests compile as C++98.
+Set `CXX` to select the compiler used by the Python runners.
 
 ```sh
 make
-./testfile
+python3 tests/check_starter.py
+python3 tests/run_c.py
+python3 tests/run_c.py --sanitize
 ```
 
-Run the driver in a disposable working directory because it creates/removes
-`dummy.*` files. It historically returns **1 on success** and also on some
-failures, so its exit status alone is not a pass/fail oracle.
+The C runner checks starter integrity, compiles the unchanged official driver,
+and runs the team's insertion/integration tests in disposable directories.
+Coverage includes record-size limits, page extension, record and page counts,
+reopening, scans, multiple handles, and allocation failure/retry.
 
-The automated runner builds in temporary directories, checks the driver's 15
-required output milestones, and runs the independent test suites:
+The official driver returns 1 on both success and some failures. The runner
+therefore checks all 15 expected milestones and rejects error diagnostics;
+exit status alone is insufficient. If running `testfile` manually, use a
+disposable directory because it creates and removes `dummy.*` files.
 
-```sh
-python3 tests/run_all.py
-python3 tests/run_all.py --sanitize
-```
+## Validation status
 
-Requires Python 3 and a C++ compiler. Production code is compiled as C++98;
-the full integration test uses C++11 for its deterministic random generator.
-Set `CXX` to select a compiler. The existing `tests/run_ab.py` supports selecting
-A/B-only suites with `--only a`, `--only b`, or `--only regressions`.
+On November 18, 2026, with Apple Clang 15 on macOS arm64, the ordinary and
+ASan/UBSan builds passed all 15 official milestones and the insertion/integration
+test's 2,532 assertions. The integrity check confirmed that the 12 supporting
+files and 15 supplied functions match the original starter.
 
-## Validation
+Sanitizer builds have no exclusions on heapfile.C. Only db.C receives `-fwrapv`
+for its supplied hash, and only page.C disables the `array-bounds` subcheck for
+its supplied reverse slot directory. LeakSanitizer is disabled. These are
+compiler settings; the supplied source files are unchanged.
 
-November 18, 2026, local macOS arm64, Apple Clang 15:
+The earlier A/B diagnostics remain available through `tests/run_ab.py`,
+`tests/run_a.py`, and `tests/run_b.py`. They include additional fault-injection
+and failed-construction scenarios beyond the assignment-focused acceptance
+checks. They can fail in unchanged starter code, including its destructor after
+a failed open; such failures are not converted into passes. They are retained
+for reference and do not require changes to the supplied implementation.
 
-| Suite | Ordinary build | ASan + UBSan |
-| --- | --- | --- |
-| Unchanged official driver | 15 milestones passed | 15 milestones passed |
-| Original A tests | 7 groups passed | 7 groups passed |
-| Independent B tests | 12 groups; 49,402 assertions passed | Same |
-| A failure regressions | 9 groups; 148 assertions passed | Same |
-| Full integration tests | 16 groups passed | 16 groups passed |
-
-The unchanged course Makefile also built successfully, and its executable
-passed all 15 official driver milestones in a disposable directory.
-
-Integration covers 10,000 fixed records, variable and maximum-size records,
-126 filtered scans (including integer extremes, infinities, and NaN), deletion,
-mark/reset/reuse, simultaneous handles, buffer exhaustion and retry, aliased
-record input, 12,000 mixed operations against an independent model, counter
-limits, failed objects, and persistence across fresh executable processes.
-
-Results and source hashes are written to `results/final-standard` and
-`results/final-sanitized` and ignored by Git. Sanitizer runs instrument
-`heapfile.C` without exclusions. Only `db.C` gets `-fwrapv` for its supplied
-filename hash; only `page.C` disables the `array-bounds` subcheck for its
-supplied reverse slot directory. LeakSanitizer is disabled.
-
-The local requirements contain no separate report requirement. Actual Canvas
-packaging, TA access, and course submission are separate delivery steps.
-Department Linux/GNU g++ execution and hidden grader tests have not been run.
+Department Linux/GNU g++ and hidden grader execution remain unverified. Follow
+the actual Canvas instructions for packaging, TA access, and final submission.
