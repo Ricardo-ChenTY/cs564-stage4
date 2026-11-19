@@ -46,25 +46,3 @@ The official driver returns 1 on both success and some failures. The runner
 therefore checks all 15 expected milestones and rejects error diagnostics;
 exit status alone is insufficient. If running `testfile` manually, use a
 disposable directory because it creates and removes `dummy.*` files.
-
-## Validation status
-
-On November 18, 2026, with Apple Clang 15 on macOS arm64, the ordinary and
-ASan/UBSan builds passed all 15 official milestones and the insertion/integration
-test's 2,532 assertions. The integrity check confirmed that the 12 supporting
-files and 15 supplied functions match the original starter.
-
-Sanitizer builds have no exclusions on heapfile.C. Only db.C receives `-fwrapv`
-for its supplied hash, and only page.C disables the `array-bounds` subcheck for
-its supplied reverse slot directory. LeakSanitizer is disabled. These are
-compiler settings; the supplied source files are unchanged.
-
-The earlier A/B diagnostics remain available through `tests/run_ab.py`,
-`tests/run_a.py`, and `tests/run_b.py`. They include additional fault-injection
-and failed-construction scenarios beyond the assignment-focused acceptance
-checks. They can fail in unchanged starter code, including its destructor after
-a failed open; such failures are not converted into passes. They are retained
-for reference and do not require changes to the supplied implementation.
-
-Department Linux/GNU g++ and hidden grader execution remain unverified. Follow
-the actual Canvas instructions for packaging, TA access, and final submission.
